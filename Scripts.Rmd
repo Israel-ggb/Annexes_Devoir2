@@ -1,0 +1,353 @@
+---
+title: "Devoir stats avancés"
+author: "ALOKEME Israel"
+date: "2026-11-26"
+output: html_document
+---
+## Définition du répertoire de travail
+```{r,echo=FALSE}
+setwd("F:/alokeme/M2 Stats/Devoirs/Stats avancé")
+```
+## Question 1 : Description des données avec un flow chart et un graphique
+## Nombre de sujets au total dans l'étude et effectifs groupes
+```{r,echo=TRUE}
+library(readxl)
+base_groupes <- read_xls("outils groupe.xls")
+nrow(base_groupes)
+base_groupes <- as.factor(base_groupes$GROUPE)
+summary(base_groupes)
+```
+## Nombre de sujets ayant suivi les deux évaluations
+```{r,echo=TRUE}
+library(tidyverse)
+base_hdr <- read.csv2("outils hdrs.csv",header = T)
+base_auto <- read.csv2("outils autoeval.csv",header = T)
+
+base_hdr |> 
+  summarise(
+    n_individus = n_distinct(NUMERO)
+  )
+
+base_auto |> 
+  summarise(
+    n_individus = n_distinct(NUMERO)
+  )
+```
+## Recherche de données abberantes, comptage et transformation en NA
+```{r,echo=TRUE}
+base_hdr |> 
+  pivot_longer(cols = starts_with("HAMD"),names_to = "variable_HAMD",values_to = "valeur") |> 
+  count(variable_HAMD,valeur > 4|valeur < 0)
+
+
+ base_auto |> 
+     mutate(across(starts_with("Q"), ~ as.numeric(na_if(as.character(.x), "ND")))) |> 
+    pivot_longer(
+    cols = starts_with("Q"),
+    names_to = "variable_Q",
+    values_to = "valeur"
+  ) |> 
+    count(variable_Q, valeur > 4 | valeur < 0)
+ 
+ 
+base_auto_propre <- base_auto |> 
+  mutate(across(starts_with("Q"), ~ {
+    val_num <- as.numeric(na_if(as.character(.x), "ND"))
+    if_else(val_num < 0 | val_num > 4, NA_real_, val_num)
+  }))
+
+sum(is.na(base_auto_propre))
+ 
+```
+## Somme des scores totaux pour chaque evaluation et elimination des NA sup à 20%
+```{r,echo=TRUE}
+base_auto_propre <- base_auto_propre |> 
+  mutate(
+    cols_q = pick(Q1:Q90),
+    Q_tot = if_else(
+      rowMeans(is.na(cols_q)) >= 0.20, 
+      NA_real_, 
+      rowSums(cols_q, na.rm = TRUE)
+    )
+  ) |> 
+  select(-cols_q)
+
+
+
+base_hdr <- base_hdr |> 
+  select(-HAMD16B) |>
+  mutate(col_h = pick(HAMD1:HAMD17),
+         H_tot = if_else(
+           rowMeans(is.na(col_h)) >= 0.20,
+           NA_real_, 
+           rowSums(col_h, na.rm = TRUE)
+         )
+  ) |> 
+  select(-col_h)
+```
+## Calculons la moyenne des scores par jour et par groupe 
+```{r,echo=TRUE}
+base_groupes <- read_xls("outils groupe.xls")
+merged_hdr <- merge(base_hdr, base_groupes, by = "NUMERO")
+visites <- c("J0","J4","J7","J14","J21","J28","J42","J56")
+jours   <- c(0, 4, 7, 14, 21, 28, 42, 56)
+
+merged_hdr  <- merged_hdr  |> mutate(VISIT = factor(VISIT, levels = visites), jour = jours[as.integer(VISIT)],GROUPE = factor(GROUPE, levels = c(0, 1), labels = c("Groupe 0", "Groupe 1"))) |>
+  arrange(GROUPE, VISIT)
+  
+
+resume_hdr <- merged_hdr |>
+  group_by(GROUPE, jour) |>
+  summarise(
+    n                    = sum(!is.na(H_tot)),
+    moyenne_group_journal = mean(H_tot, na.rm = TRUE),
+    et                   = sd(H_tot, na.rm = TRUE),
+    .groups = "drop"
+  )
+names(resume_hdr)
+merged_auto <- merge(base_auto_propre, base_groupes, by = "NUMERO")
+
+merged_auto <- merged_auto |>
+  mutate(VISIT  = factor(VISIT, levels = visites),
+         jour   = jours[as.integer(VISIT)],
+         GROUPE = factor(GROUPE, levels = c(0, 1), labels = c("Groupe 0", "Groupe 1"))) |>
+  arrange(GROUPE, VISIT)
+
+resume_auto <- merged_auto |>
+  group_by(GROUPE, jour) |>
+  summarise(
+    n                    = sum(!is.na(Q_tot)),
+    moyenne_group_journal = mean(Q_tot, na.rm = TRUE),
+    et                   = sd(Q_tot, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+```
+## Graphiques d'évolution des scores durant le suivi
+```{r,echo=TRUE}
+
+pA <- ggplot(resume_hdr, aes(jour, moyenne_group_journal, colour = GROUPE, shape = GROUPE, group = GROUPE)) +
+    geom_line(linewidth = 0.6) +
+    geom_point(size = 2) +
+    scale_x_continuous(breaks = jours) +
+    expand_limits(y = 0) +
+    labs(title = "Evolution du score de Hamilton", x = "Jours depuis le début du traitement", y = "Moyenne journalier du score",
+         colour = NULL, shape = NULL) +
+    theme_classic(base_size = 10) +
+    theme(plot.title = element_text(face = "bold", size = 10),
+          panel.grid.major.y = element_line(colour = "grey90", linewidth = 0.3))
+
+pB <- ggplot(resume_auto, aes(jour, moyenne_group_journal, colour = GROUPE, shape = GROUPE, group = GROUPE)) +
+    geom_line(linewidth = 0.6) +
+    geom_point(size = 2) +
+    scale_x_continuous(breaks = jours) +
+    expand_limits(y = 0) +
+    labs(title = "Evolution du score SCL90", x = "Jours depuis le début du traitement", y = "Moyenne journalier du score",
+         colour = NULL, shape = NULL) +
+    theme_classic(base_size = 10) +
+    theme(plot.title = element_text(face = "bold", size = 10),
+          panel.grid.major.y = element_line(colour = "grey90", linewidth = 0.3))
+ggsave("Plot_HA.png",pA,dpi = 300)
+ggsave("Plot_HB.png",pB,dpi = 300)
+
+```
+## Question 2: Validation des scores de Hamilton à J0 et J52
+## a: Description des valeurs de Hamilton à J0 et J56
+```{r,echo=TRUE}
+library(psych)
+library(DescTools)
+
+hdr_brut <- read.csv2("outils hdrs.csv", header = TRUE)
+items_h  <- c(paste0("HAMD", 1:15), "HAMD16", "HAMD17")
+maxi     <- c(4,4,4,2,2,2,4,4,4,4,4,2,2,2,4,2,2)          
+
+base_h <- hdr_brut |>
+  mutate(HAMD16 = coalesce(HAMD16A, HAMD16B),              
+         H17 = if_else(if_any(all_of(items_h), is.na), NA_real_,
+                       rowSums(across(all_of(items_h)))))
+
+X0  <- base_h |> filter(VISIT == "J0")  |> select(all_of(items_h)) |> drop_na()  
+X56 <- base_h |> filter(VISIT == "J56") |> select(all_of(items_h)) |> drop_na()
+nrow(X0); nrow(X56)
+
+
+desc_items <- function(X) {
+  tibble(item = items_h,
+         moy  = colMeans(X), et = apply(X, 2, sd),
+         p0   = colMeans(X == 0) * 100,
+         pmax = map_dbl(seq_along(items_h), ~ mean(X[[.x]] == maxi[.x]) * 100))
+}
+desc_items(X0); desc_items(X56)
+
+tot <- function(X) rowSums(X)
+c(moy = mean(tot(X0)),  et = sd(tot(X0)),  asym = psych::skew(tot(X0)))
+c(moy = mean(tot(X56)), et = sd(tot(X56)), asym = psych::skew(tot(X56)))
+
+hist_tot <- bind_rows(tibble(visite = "A. J0",  score = tot(X0)),
+                      tibble(visite = "B. J56", score = tot(X56))) |>
+  ggplot(aes(score)) + geom_histogram(binwidth = 2, boundary = -1, fill = "#2b5c9e", colour = "white") +
+  facet_wrap(~ visite) + labs(x = "Score total de Hamilton (0-52)", y = "Nombre de patients") +
+  theme_classic(base_size = 10) + theme(strip.background = element_blank(), strip.text = element_text(face = "bold", hjust = 0))
+ggsave("fig4_distribution.png", hist_tot, width = 7.4, height = 3, dpi = 300)
+```
+## b: Evaluation de la cohérence interne
+```{r,echo=TRUE}
+coher <- function(X) {
+  a <- psych::alpha(X, n.iter = 2000, check.keys = FALSE)    
+  f1 <- psych::fa(X, nfactors = 1, fm = "pa", rotate = "none")
+  lam <- abs(as.numeric(f1$loadings)); h2 <- f1$communality
+  list(alpha = a$total$raw_alpha, ic = a$boot.ci,
+       omega = sum(lam)^2 / (sum(lam)^2 + sum(1 - h2)),
+       r_moy = a$total$average_r,
+       items = tibble(item = items_h, r_item_reste = a$item.stats$r.drop,
+                      alpha_si_retire = a$alpha.drop$raw_alpha))
+}
+c0 <- coher(X0); c56 <- coher(X56)
+c0; c56
+
+```
+##c: 
+```{r,echo=TRUE}
+struct <- function(X) {
+  R <- cor(X)
+  pa95 <- apply(replicate(1000, eigen(cor(matrix(rnorm(nrow(X) * 17), nrow(X), 17)),
+                                      only.values = TRUE)$values), 1, quantile, probs = 0.95)
+  ev <- eigen(R)$values
+  list(kmo = psych::KMO(R), bartlett = psych::cortest.bartlett(R, n = nrow(X)),
+       eig = ev, pa95 = pa95,
+       nfac_kaiser = sum(ev > 1), nfac_pa = which(ev <= pa95)[1] - 1,
+       f1 = psych::fa(X, nfactors = 1, fm = "pa", rotate = "none"))
+}
+s0 <- struct(X0); s56 <- struct(X56)
+s0$kmo$MSA; s56$kmo$MSA            # KMO global
+s0$bartlett; s56$bartlett
+s0$nfac_kaiser; s0$nfac_pa; s56$nfac_kaiser; s56$nfac_pa
+
+f2_56 <- psych::fa(X56, nfactors = 2, fm = "pa", rotate = "varimax")
+print(f2_56$loadings, cutoff = 0.30)
+print(s0$f1$loadings); print(s56$f1$loadings)
+psych::factor.congruence(s0$f1$loadings, s56$f1$loadings)       
+
+eb <- bind_rows(
+  tibble(visite = "A. J0",  k = 1:10, obs = s0$eig[1:10],  pa = s0$pa95[1:10]),
+  tibble(visite = "B. J56", k = 1:10, obs = s56$eig[1:10], pa = s56$pa95[1:10])) |>
+  pivot_longer(c(obs, pa), names_to = "type", values_to = "vp") |>
+  mutate(type = recode(type, obs = "Valeurs propres observées", pa = "Analyse parallèle (percentile 95)"))
+fig4 <- ggplot(eb, aes(k, vp, linetype = type, shape = type)) + geom_line() + geom_point() +
+  geom_hline(yintercept = 1, linetype = "dotted") + facet_wrap(~ visite) +
+  scale_x_continuous(breaks = 1:10) + labs(x = "Numéro du facteur", y = "Valeur propre", linetype = NULL, shape = NULL) +
+  theme_classic(base_size = 10) + theme(legend.position = "top", strip.background = element_blank(),
+                                        strip.text = element_text(face = "bold", hjust = 0))
+ggsave("fig5_eboulis.png", fig4, width = 7.4, height = 3.2, dpi = 300)
+```
+## 3: Détermination du groupe avec une meileure réponse au traitement
+##a: LOCF
+```{r,echo=TRUE}
+dat <- merged_hdr |>
+  mutate(VISIT  = factor(as.character(VISIT), levels = visites),
+         jour   = jours[as.integer(VISIT)],
+         sjour  = sqrt(jour),
+         GROUPE = factor(paste("Groupe", parse_number(as.character(GROUPE)))))   # "Groupe 0" / "Groupe 1"
+
+locf <- dat |>
+  select(NUMERO, GROUPE, VISIT, H_tot) |>
+  complete(NUMERO, VISIT) |>                         
+  group_by(NUMERO) |> arrange(VISIT, .by_group = TRUE) |>
+  fill(GROUPE, .direction = "downup") |>
+  mutate(J56_observe = !is.na(H_tot[VISIT == "J56"])) |>   
+  fill(H_tot, .direction = "down") |> ungroup()
+
+q3 <- locf |>
+  filter(VISIT %in% c("J0", "J56")) |>
+  pivot_wider(names_from = VISIT, values_from = H_tot) |>
+  mutate(Delta = J56 - J0)                            
+
+q3 |> group_by(GROUPE) |>
+  summarise(n = n(), n_reporte = sum(!J56_observe), J0 = mean(J0), J56 = mean(J56),
+            moy_delta = mean(Delta), et_delta = sd(Delta))
+
+t.test(Delta ~ GROUPE, data = q3)                     
+anc <- lm(J56 ~ J0 + GROUPE, data = q3)              
+summary(anc); confint(anc)
+
+```
+##b: Modèle mixte
+```{r,echo=TRUE}
+library(lme4)
+library(emmeans)
+mod  <- lmer(H_tot ~ GROUPE * VISIT + (1 + sjour | NUMERO), data = dat, REML = TRUE)
+mod1 <- lmer(H_tot ~ GROUPE * VISIT + (1 | NUMERO),         data = dat, REML = TRUE)
+AIC(update(mod, REML = FALSE), update(mod1, REML = FALSE))       
+
+summary(mod)                                                      
+VarCorr(mod)
+
+mod_sans <- update(mod, . ~ . - GROUPE:VISIT)
+anova(mod_sans, mod)
+
+em <- emmeans(mod, ~ GROUPE | VISIT, lmer.df = "satterthwaite")
+em
+contrast(em, method = "revpairwise") |> summary(infer = TRUE)   
+```
+##4: Question 2 avec une variable binaire
+##a: LOCF
+```{r,echo=TRUE}
+library(survival)
+library(survminer)
+library(tidyverse)
+hdr_q4 <- merged_hdr |>
+  mutate(VISIT  = factor(as.character(VISIT), levels = visites),           
+         jour   = jours[as.integer(VISIT)],
+         sjour  = sqrt(jour),
+         GROUPE = factor(paste("Groupe", parse_number(as.character(GROUPE)))))  
+surv_dat <- hdr_q4 |>
+  group_by(NUMERO) |>
+  arrange(VISIT, .by_group = TRUE) |>
+  mutate(H0 = H_tot[VISIT == "J0"],                     
+         reponse = !is.na(H_tot) & H_tot <= H0 / 2) |>   
+  filter(!is.na(H_tot), VISIT != "J0") |>               
+  summarise(GROUPE = first(GROUPE),
+            statut = as.integer(any(reponse)),           
+            temps  = if (any(reponse)) min(jour[reponse]) else max(jour),
+            .groups = "drop")
+
+surv_dat |> count(GROUPE, statut)                      
+km <- survfit(Surv(temps, statut) ~ GROUPE, data = surv_dat)
+km                                                      
+summary(km, times = c(14, 28, 56))                        
+
+survdiff(Surv(temps, statut) ~ GROUPE, data = surv_dat)  
+
+cox <- coxph(Surv(temps, statut) ~ GROUPE, data = surv_dat)    
+summary(cox)
+cox.zph(cox)                                            
+ggsurvplot(km, data = surv_dat, fun = "event", conf.int = TRUE, risk.table = TRUE, pval = TRUE,
+           palette = c("#d95f02", "#1b7f5c"), legend.labs = c("Groupe 0", "Groupe 1"),
+           xlab = "Jours depuis le début du traitement", ylab = "Réponse atteinte (chute >= 50 %)",
+           break.time.by = 7)
+
+```
+##b: Modèle
+```{r,echo=TRUE}
+library(lme4)
+glmm_dat <- hdr_q4 |>
+  group_by(NUMERO) |>
+  mutate(H0 = H_tot[VISIT == "J0"]) |>
+  ungroup() |>
+  filter(VISIT != "J0", !is.na(H_tot)) |>
+  mutate(reponse = as.integer(H_tot <= H0 / 2),
+         VISIT   = droplevels(VISIT))
+
+mod_bin <- glmer(reponse ~ GROUPE + VISIT + (1 | NUMERO),
+                 data = glmm_dat, family = binomial, nAGQ = 10)   
+summary(mod_bin)
+VarCorr(mod_bin)
+exp(cbind(OR = fixef(mod_bin), confint(mod_bin, parm = "beta_", method = "Wald")))["GROUPEGroupe 1", ]
+
+mod_int <- glmer(reponse ~ GROUPE + VISIT + GROUPE:sjour + (1 | NUMERO),
+                 data = glmm_dat, family = binomial, nAGQ = 10)
+anova(mod_bin, mod_int)
+
+glmm_dat |> group_by(VISIT, GROUPE) |> summarise(repondeurs = sum(reponse), evalues = n(), .groups = "drop")
+```
+
